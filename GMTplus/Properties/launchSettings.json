@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "GMTplus (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "GMTplus (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}
