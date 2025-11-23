@@ -1,50 +1,139 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Linq;
-using System.Runtime.InteropServices.WindowsRuntime;
+using System.Threading;
+using System.Threading.Tasks;
+using Windows.UI;
+using Windows.UI.ViewManagement;
+using WinUIEx;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Data;
-using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Navigation;
-using Microsoft.UI.Xaml.Shapes;
-using Windows.ApplicationModel;
-using Windows.ApplicationModel.Activation;
-using Windows.Foundation;
-using Windows.Foundation.Collections;
-
-// To learn more about WinUI, the WinUI project structure,
-// and more about our project templates, see: http://aka.ms/winui-project-info.
+using Microsoft.UI.Dispatching;
+using GMTplus.Pages;
 
 namespace GMTplus
 {
-    /// <summary>
-    /// Provides application-specific behavior to supplement the default Application class.
-    /// </summary>
     public partial class App : Application
     {
-        private Window? _window;
+        private TrayIcon? _trayIcon;
+        private readonly UISettings _settings = new();
+        private Mutex? _singleInstanceMutex;
+        private EventWaitHandle? _trayIconRestoreEvent;
 
-        /// <summary>
-        /// Initializes the singleton application object.  This is the first line of authored code
-        /// executed, and as such is the logical equivalent of main() or WinMain().
-        /// </summary>
         public App()
         {
             InitializeComponent();
+            _settings.ColorValuesChanged += OnColorValuesChanged;
         }
 
-        /// <summary>
-        /// Invoked when the application is launched.
-        /// </summary>
-        /// <param name="args">Details about the launch request and process.</param>
-        protected override void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
+        ~App()
         {
-            _window = new MainWindow();
-            _window.Activate();
+            try
+            {
+                _singleInstanceMutex?.ReleaseMutex();
+                _singleInstanceMutex?.Dispose();
+                _trayIconRestoreEvent?.Dispose();
+            }
+            catch
+            { }
+        }
+
+        protected override async void OnLaunched(LaunchActivatedEventArgs args)
+        {
+            const string mutexName = "Global\\GMTPlus_SingleInstance_Mutex";
+            const string restoreEventName = "Global\\GMTPlus_RestoreTrayIcon_Event";
+
+            try
+            {
+                _singleInstanceMutex = new Mutex(true, mutexName, out bool createNew);
+                if (!createNew)
+                {
+                    try
+                    {
+                        using EventWaitHandle restoreEvent = EventWaitHandle.OpenExisting(restoreEventName);
+                        restoreEvent.Set();
+                    }
+                    catch
+                    { 
+                    }
+
+                    Exit();
+                    return;
+                }
+            }
+            catch
+            { }
+
+            try
+            {
+                _trayIconRestoreEvent = new EventWaitHandle(false, EventResetMode.AutoReset, restoreEventName);
+            }
+            catch
+            { }
+
+            InitializeTrayIcon();
+            await UpdateTrayIconAsync();
+        }
+
+        private void OnColorValuesChanged(UISettings sender, object args) => _ = UpdateTrayIconAsync();
+
+        private void InitializeTrayIcon()
+        {
+            _trayIcon = null;
+            _trayIcon = new(0, "Assets\\TrayIconWhite.ico", "");
+            _trayIcon.ContextMenu += TrayIcon_ContextMenu;
+            _trayIcon.IsVisible = true;
+        }
+
+        private async Task UpdateTrayIconAsync()
+        {
+            if (_trayIcon is null)
+                return;
+
+            bool isDarkTheme = IsSystemInDarkMode();
+            try
+            {
+                _trayIcon.SetIcon(isDarkTheme ? "Assets\\TrayIconWhite.ico" : "Assets\\TrayIconBlack.ico");
+            }
+            catch
+            {
+                _trayIcon.SetIcon("Assets\\TrayIconBlack.ico");
+            }
+
+            await Task.CompletedTask;
+        }
+
+        private static bool IsSystemInDarkMode()
+        {
+            try
+            {
+                UISettings settings = new();
+                Color foregroundColor = settings.GetColorValue(UIColorType.Foreground);
+
+                return (foregroundColor.R + foregroundColor.G + foregroundColor.B) > 384;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        private void TrayIcon_ContextMenu(TrayIcon sender, TrayIconEventArgs args)
+        {
+            args.Flyout = new Flyout()
+            {
+                Content = new ShellPage(),
+                AllowFocusOnInteraction = false
+            };
+
+            args.Flyout.Closing += (sender, args) =>
+            {
+                if (sender is Flyout f)
+                    f.Content = null;
+            };
+
+            args.Flyout.Opened += (sender, args) =>
+            {
+                Services.NavigationService.Instance.ClearBackStack();
+            };
         }
     }
 }
